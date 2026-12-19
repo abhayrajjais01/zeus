@@ -96,7 +96,7 @@ android {
     namespace "app.zeusln.zeus"
     defaultConfig {
         compileSdk rootProject.ext.compileSdkVersion
-        applicationId "app.zeusln.zeus"
+        applicationId "app.zeusln.zeus.test5814"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 140
