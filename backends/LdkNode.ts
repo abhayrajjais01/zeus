@@ -918,7 +918,7 @@ export default class LdkNode {
                     ? Number(data.push_sat) * 1000
                     : undefined,
                 announceChannel: !data.privateChannel,
-                utxos: utxoOutpoints
+                utxos: utxoOutpoints ?? (await this.listConfirmedOutpoints())
             });
         } else if (utxoOutpoints) {
             userChannelId = await LdkNodeInjection.channel.openChannelWithUtxos(
@@ -1221,6 +1221,26 @@ export default class LdkNode {
     };
 
     /**
+     * The UTXOs a send all or channel fund max may spend when the user has
+     * not selected any: the ones getBlockchainBalance counts as confirmed,
+     * which is the amount shown for both. Without a list ldk-node drains the
+     * whole wallet, unconfirmed outputs included, and iOS passes an empty
+     * list for a channel open on as no list, so throw instead.
+     */
+    private listConfirmedOutpoints = async () => {
+        const utxos = await this.listUnspentWithConfirmations();
+        const outpoints = utxos
+            .filter((u) => u.confirmations > 0)
+            .map(({ txid, vout }) => ({ txid, vout }));
+        if (outpoints.length === 0) {
+            throw new Error(
+                localeString('error.ldk.noConfirmedOnchainBalance')
+            );
+        }
+        return outpoints;
+    };
+
+    /**
      * Get UTXOs for coin control
      */
     getUTXOs = async (): Promise<any> => {
@@ -1269,9 +1289,14 @@ export default class LdkNode {
                     );
             }
         } else if (data.send_all) {
-            txid = await LdkNodeInjection.onchain.sendAllToOnchainAddress(
-                data.addr
-            );
+            txid =
+                await LdkNodeInjection.onchain.sendAllToOnchainAddressWithUtxos(
+                    {
+                        address: data.addr,
+                        retainReserve: false,
+                        utxos: await this.listConfirmedOutpoints()
+                    }
+                );
         } else {
             txid = await LdkNodeInjection.onchain.sendToOnchainAddress({
                 address: data.addr,
