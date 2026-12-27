@@ -71,7 +71,7 @@ if ! echo "$EMBEDDED_LND_ANDROID_SHA256 android/lndmobile/$EMBEDDED_LND_ANDROID_
     rm android/lndmobile/$EMBEDDED_LND_ANDROID_FILE
 
     # download Android LND library file
-    curl -fL $EMBEDDED_LND_ANDROID_LINK > android/lndmobile/$EMBEDDED_LND_ANDROID_FILE
+    curl -fL --retry 8 --retry-delay 5 $EMBEDDED_LND_ANDROID_LINK > android/lndmobile/$EMBEDDED_LND_ANDROID_FILE
 
     # check checksum
     if ! echo "$EMBEDDED_LND_ANDROID_SHA256 android/lndmobile/$EMBEDDED_LND_ANDROID_FILE" | sha256sum -c -; then
@@ -93,7 +93,7 @@ if ! echo "$EMBEDDED_LND_IOS_SHA256 ios/LndMobileLibZipFile/$EMBEDDED_LND_IOS_FI
     rm ios/LndMobileLibZipFile/$EMBEDDED_LND_IOS_FILE.zip
 
     # download iOS LND library file
-    curl -fL $EMBEDDED_LND_IOS_LINK > ios/LndMobileLibZipFile/$EMBEDDED_LND_IOS_FILE.zip
+    curl -fL --retry 8 --retry-delay 5 $EMBEDDED_LND_IOS_LINK > ios/LndMobileLibZipFile/$EMBEDDED_LND_IOS_FILE.zip
 
     # check checksum
     if ! echo "$EMBEDDED_LND_IOS_SHA256 ios/LndMobileLibZipFile/$EMBEDDED_LND_IOS_FILE.zip" | sha256sum -c -; then
@@ -137,7 +137,7 @@ if ! echo "$CDK_ANDROID_SHA256 android/cdk/$CDK_ANDROID_FILE" | sha256sum -c -; 
     echo "CDK Android library file missing or checksum failed" >&2
 
     rm -f android/cdk/$CDK_ANDROID_FILE
-    curl -fL $CDK_ANDROID_LINK > android/cdk/$CDK_ANDROID_FILE
+    curl -fL --retry 8 --retry-delay 5 $CDK_ANDROID_LINK > android/cdk/$CDK_ANDROID_FILE
 
     if ! echo "$CDK_ANDROID_SHA256 android/cdk/$CDK_ANDROID_FILE" | sha256sum -c -; then
         echo "CDK Android checksum failed" >&2
@@ -153,7 +153,7 @@ if ! echo "$CDK_IOS_SHA256 ios/CashuDevKitLibZipFile/$CDK_IOS_FILE.zip" | sha256
     echo "CDK iOS library file missing or checksum failed" >&2
 
     rm -f ios/CashuDevKitLibZipFile/$CDK_IOS_FILE.zip
-    curl -fL $CDK_IOS_LINK > ios/CashuDevKitLibZipFile/$CDK_IOS_FILE.zip
+    curl -fL --retry 8 --retry-delay 5 $CDK_IOS_LINK > ios/CashuDevKitLibZipFile/$CDK_IOS_FILE.zip
 
     if ! echo "$CDK_IOS_SHA256 ios/CashuDevKitLibZipFile/$CDK_IOS_FILE.zip" | sha256sum -c -; then
         echo "CDK iOS checksum failed" >&2
@@ -199,7 +199,7 @@ if ! echo "$CDK_IOS_BINDINGS_SHA256 ios/CashuDevKit/CashuDevKit.swift" | sha256s
     echo "CDK Swift bindings missing or checksum failed" >&2
 
     rm -f ios/CashuDevKit/CashuDevKit.swift
-    curl -fL "$CDK_SWIFT_BINDINGS_URL" > ios/CashuDevKit/CashuDevKit.swift
+    curl -fL --retry 8 --retry-delay 5 "$CDK_SWIFT_BINDINGS_URL" > ios/CashuDevKit/CashuDevKit.swift
 
     if ! echo "$CDK_IOS_BINDINGS_SHA256 ios/CashuDevKit/CashuDevKit.swift" | sha256sum -c -; then
         echo "CDK Swift bindings checksum failed" >&2
@@ -230,7 +230,7 @@ if ! echo "$RESTORE_ANDROID_SHA256 android/zeus-restore/$RESTORE_ANDROID_FILE" |
     echo "Restore Android library file missing or checksum failed" >&2
 
     rm -f android/zeus-restore/$RESTORE_ANDROID_FILE
-    curl -fL $RESTORE_ANDROID_LINK > android/zeus-restore/$RESTORE_ANDROID_FILE
+    curl -fL --retry 8 --retry-delay 5 $RESTORE_ANDROID_LINK > android/zeus-restore/$RESTORE_ANDROID_FILE
 
     if ! echo "$RESTORE_ANDROID_SHA256 android/zeus-restore/$RESTORE_ANDROID_FILE" | sha256sum -c -; then
         echo "Restore Android checksum failed" >&2
@@ -246,7 +246,7 @@ if ! echo "$RESTORE_IOS_SHA256 ios/ZeusRestoreLibZipFile/$RESTORE_IOS_FILE.zip" 
     echo "Restore iOS library file missing or checksum failed" >&2
 
     rm -f ios/ZeusRestoreLibZipFile/$RESTORE_IOS_FILE.zip
-    curl -fL $RESTORE_IOS_LINK > ios/ZeusRestoreLibZipFile/$RESTORE_IOS_FILE.zip
+    curl -fL --retry 8 --retry-delay 5 $RESTORE_IOS_LINK > ios/ZeusRestoreLibZipFile/$RESTORE_IOS_FILE.zip
 
     if ! echo "$RESTORE_IOS_SHA256 ios/ZeusRestoreLibZipFile/$RESTORE_IOS_FILE.zip" | sha256sum -c -; then
         echo "Restore iOS checksum failed" >&2
@@ -269,7 +269,7 @@ if ! echo "$RESTORE_IOS_BINDINGS_SHA256 ios/CashuDevKit/zeus_cashu_restore.swift
     echo "Restore Swift bindings missing or checksum failed" >&2
 
     rm -f ios/CashuDevKit/zeus_cashu_restore.swift
-    curl -fL "$RESTORE_SWIFT_BINDINGS_URL" > ios/CashuDevKit/zeus_cashu_restore.swift
+    curl -fL --retry 8 --retry-delay 5 "$RESTORE_SWIFT_BINDINGS_URL" > ios/CashuDevKit/zeus_cashu_restore.swift
 
     if ! echo "$RESTORE_IOS_BINDINGS_SHA256 ios/CashuDevKit/zeus_cashu_restore.swift" | sha256sum -c -; then
         echo "Restore Swift bindings checksum failed" >&2
@@ -286,7 +286,7 @@ if ! echo "$RESTORE_ANDROID_BINDINGS_SHA256 $RESTORE_KOTLIN_DIR/zeus_cashu_resto
     echo "Restore Kotlin bindings missing or checksum failed" >&2
 
     rm -f "$RESTORE_KOTLIN_DIR/zeus_cashu_restore.kt"
-    curl -fL "$RESTORE_KOTLIN_BINDINGS_URL" > "$RESTORE_KOTLIN_DIR/zeus_cashu_restore.kt"
+    curl -fL --retry 8 --retry-delay 5 "$RESTORE_KOTLIN_BINDINGS_URL" > "$RESTORE_KOTLIN_DIR/zeus_cashu_restore.kt"
 
     if ! echo "$RESTORE_ANDROID_BINDINGS_SHA256 $RESTORE_KOTLIN_DIR/zeus_cashu_restore.kt" | sha256sum -c -; then
         echo "Restore Kotlin bindings checksum failed" >&2
@@ -308,7 +308,7 @@ if ! echo "$LDK_NODE_ANDROID_SHA256 android/ldk-node/$LDK_NODE_ANDROID_FILE" | s
     rm -f android/ldk-node/$LDK_NODE_ANDROID_FILE
     mkdir -p android/ldk-node
 
-    curl -fL $LDK_NODE_ANDROID_LINK > android/ldk-node/$LDK_NODE_ANDROID_FILE
+    curl -fL --retry 8 --retry-delay 5 $LDK_NODE_ANDROID_LINK > android/ldk-node/$LDK_NODE_ANDROID_FILE
 
     if ! echo "$LDK_NODE_ANDROID_SHA256 android/ldk-node/$LDK_NODE_ANDROID_FILE" | sha256sum -c -; then
         echo "LDK Node Android checksum failed" >&2
@@ -335,7 +335,7 @@ if ! echo "$LDK_NODE_IOS_SHA256 ios/LdkNodeLibZipFile/$LDK_NODE_IOS_FILE.zip" | 
     rm -f ios/LdkNodeLibZipFile/$LDK_NODE_IOS_FILE.zip
 
     # download LDK Node iOS library file
-    curl -fL $LDK_NODE_IOS_LINK > ios/LdkNodeLibZipFile/$LDK_NODE_IOS_FILE.zip
+    curl -fL --retry 8 --retry-delay 5 $LDK_NODE_IOS_LINK > ios/LdkNodeLibZipFile/$LDK_NODE_IOS_FILE.zip
 
     # check checksum
     if ! echo "$LDK_NODE_IOS_SHA256 ios/LdkNodeLibZipFile/$LDK_NODE_IOS_FILE.zip" | sha256sum -c -; then
