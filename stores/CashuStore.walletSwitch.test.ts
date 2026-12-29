@@ -4,7 +4,8 @@ jest.mock('./Stores', () => ({
         start: jest.fn(),
         stop: jest.fn(),
         onReconnect: jest.fn()
-    }
+    },
+    activityStore: { getSortedActivity: jest.fn() }
 }));
 jest.mock('./SettingsStore', () => ({ DEFAULT_NOSTR_RELAYS: [] }));
 jest.mock('react-native-blob-util', () => ({}));
@@ -59,7 +60,23 @@ const mockCdk = {
     restoreCalls: [] as string[],
     answerRestore: undefined as
         | ((result: number | undefined | null) => void)
-        | undefined
+        | undefined,
+    // melt() calls wait until the test answers or fails them, and
+    // checkMeltQuote() answers with this quote
+    meltCalls: [] as string[],
+    answerMelt: undefined as ((result: any) => void) | undefined,
+    failMelt: undefined as ((error: Error) => void) | undefined,
+    meltQuote: undefined as any,
+    // Runs once when the next getMintBalance() or createMeltQuote() call
+    // arrives, which a payment makes before it melts
+    onPrepareMelt: undefined as (() => void) | undefined,
+    // Every restore() call, which a paid multi-mint payment ends with
+    restoredMints: [] as string[]
+};
+const mockPrepareMelt = () => {
+    const onPrepareMelt = mockCdk.onPrepareMelt;
+    mockCdk.onPrepareMelt = undefined;
+    onPrepareMelt?.();
 };
 const mockOpenDatabase = () => mockCdk.databases[mockCdk.openMnemonic];
 jest.mock('../cashu-cdk', () => ({
@@ -115,7 +132,10 @@ jest.mock('../cashu-cdk', () => ({
         database.received.push(encodedToken);
         return 100;
     },
-    restore: async () => 0,
+    restore: async (mintUrl: string) => {
+        mockCdk.restoredMints.push(mintUrl);
+        return 0;
+    },
     restoreLostProofs: async (mintUrl: string) => {
         mockCdk.restoreCalls.push(mintUrl);
         return await new Promise<number | undefined | null>((resolve) => {
@@ -129,7 +149,29 @@ jest.mock('../cashu-cdk', () => ({
         return {};
     },
     getTotalBalance: async () => 0,
-    listTransactions: async () => []
+    listTransactions: async () => [],
+    getMintBalance: async () => {
+        mockPrepareMelt();
+        return 1_000_000;
+    },
+    createMeltQuote: async (_mintUrl: string, _request: string, opts: any) => {
+        mockPrepareMelt();
+        return {
+            id: 'quote-of-wallet-A',
+            amount: opts.mpp.amount / 1000,
+            fee_reserve: 10,
+            state: 'Unpaid',
+            expiry: 9999999999
+        };
+    },
+    melt: async (_mintUrl: string, quote: string) => {
+        mockCdk.meltCalls.push(quote);
+        return await new Promise((resolve, reject) => {
+            mockCdk.answerMelt = resolve;
+            mockCdk.failMelt = reject;
+        });
+    },
+    checkMeltQuote: async () => mockCdk.meltQuote
 }));
 
 const mockKeychain: Record<string, string> = {};
@@ -154,9 +196,10 @@ jest.mock('../storage', () => ({
 import { Alert } from 'react-native';
 
 import Storage from '../storage';
-import CashuStore from './CashuStore';
+import CashuStore, { CashuPaymentPlan } from './CashuStore';
 import { connectivityStore } from './Stores';
 import CashuToken from '../models/CashuToken';
+import * as SchedulingUtils from '../utils/SchedulingUtils';
 
 // BIP-39 test vectors, never real wallets
 const SEED_A = `${'abandon '.repeat(11)}about`;
@@ -239,6 +282,12 @@ const startOnWalletA = async (
     mockCdk.redeemed = [];
     mockCdk.restoreCalls = [];
     mockCdk.answerRestore = undefined;
+    mockCdk.meltCalls = [];
+    mockCdk.answerMelt = undefined;
+    mockCdk.failMelt = undefined;
+    mockCdk.meltQuote = undefined;
+    mockCdk.onPrepareMelt = undefined;
+    mockCdk.restoredMints = [];
 
     storeWallet(
         'walletA',
@@ -1274,4 +1323,313 @@ describe('CashuStore offline-token sweep across a reconnect of the same wallet',
             }
         );
     });
+});
+
+describe('CashuStore Lightning payment across a wallet switch', () => {
+    const MINT_A = 'https://mint-a.example';
+    const INVOICE = 'lnbc10n1invoicepaidbywalletA';
+    const QUOTE = 'quote-of-wallet-A';
+    const PREIMAGE = 'cd'.repeat(32);
+    const PAYMENTS_A = 'walletA-cashu-payments';
+    const MELTS_A = 'walletA-cashu-pending-melts';
+    const PAYMENTS_B = 'walletB-cashu-payments';
+    const MELTS_B = 'walletB-cashu-pending-melts';
+
+    const storedPayment = (quote: string) => ({
+        bolt11: `invoice of ${quote}`,
+        meltResponse: { quote: { quote, amount: 5, fee_reserve: 1 } },
+        amount: 5,
+        fee: 0,
+        status: 'SUCCEEDED',
+        payment_preimage: PREIMAGE
+    });
+    const storedMelt = (quote: string, mintUrl: string) => ({
+        quote,
+        mintUrl,
+        source: 'payment',
+        amount: 5,
+        feeReserve: 1,
+        request: `invoice of ${quote}`,
+        expiry: 9999999999,
+        createdAt: 1700000000000
+    });
+    const storedQuotes = (key: string) =>
+        JSON.parse(mockKeychain[key] || '[]').map(
+            (entry: any) => entry.quote ?? entry.meltResponse.quote.quote
+        );
+    const writesToWalletB = () =>
+        [
+            ...(Storage.setItem as jest.Mock).mock.calls,
+            ...(Storage.removeItem as jest.Mock).mock.calls
+        ]
+            .map(([key]) => key)
+            .filter((key) => key.startsWith('walletB-'));
+
+    // What the send screens show of a payment
+    const shownResult = () => ({
+        success: store.paymentSuccess,
+        error: store.paymentError,
+        errorMsg: store.paymentErrorMsg,
+        preimage: store.paymentPreimage,
+        fee: store.paymentFee,
+        noteKey: store.noteKey,
+        duration: store.paymentDuration
+    });
+
+    const meltQuote = {
+        quote: QUOTE,
+        amount: 1000,
+        fee_reserve: 10,
+        state: 'Unpaid' as any,
+        expiry: 9999999999
+    };
+    const planFor = (multiMint: boolean): CashuPaymentPlan => ({
+        paymentRequest: INVOICE,
+        plannerSkips: [],
+        payReq: {
+            payment_hash: 'ab'.repeat(32),
+            getRequestAmount: 1000
+        } as any,
+        meltQuote: multiMint ? undefined : meltQuote,
+        mintUrl: multiMint ? undefined : MINT_A,
+        meltQuotes: multiMint
+            ? [{ mintUrl: MINT_A, meltQuote: meltQuote as any }]
+            : [],
+        multiMint,
+        mintBalance: 0,
+        amount: 1000
+    });
+    const flush = async () => {
+        for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    };
+
+    beforeEach(async () => {
+        // The check of pending melts that opening a wallet schedules would
+        // run at any point of the tests: they call reconcile themselves
+        jest.spyOn(SchedulingUtils, 'runWhenIdle').mockReturnValue(() => {});
+        await startOnWalletA([]);
+        mockCdk.restoredMints = [];
+        store.payments = [storedPayment('old-A-payment') as any];
+        store.pendingMelts = [storedMelt('old-A-melt', MINT_A) as any];
+        mockKeychain[PAYMENTS_B] = JSON.stringify([
+            storedPayment('old-B-payment')
+        ]);
+        mockKeychain[MELTS_B] = JSON.stringify([
+            storedMelt('old-B-melt', 'https://mint-b.example')
+        ]);
+        (Storage.setItem as jest.Mock).mockClear();
+        (Storage.removeItem as jest.Mock).mockClear();
+    });
+
+    const paid = {
+        state: 'Paid',
+        amount: 1000,
+        fee_paid: 3,
+        preimage: PREIMAGE
+    };
+    const answer = (result: any) => () => mockCdk.answerMelt!(result);
+    // CDK's melt call throws, and the payment then asks for the quote
+    const failWithQuote = (quote: any) => () => {
+        mockCdk.meltQuote = quote;
+        mockCdk.failMelt!(new Error('connection lost'));
+    };
+    const outcomes: Array<[string, () => void, 'paid' | 'held' | 'unpaid']> = [
+        ['returns Paid', answer(paid), 'paid'],
+        ['returns Pending', answer({ ...paid, state: 'Pending' }), 'held'],
+        ['returns Unpaid', answer({ ...paid, state: 'Unpaid' }), 'unpaid'],
+        [
+            'throws with the quote paid',
+            failWithQuote({ state: 'Paid', payment_preimage: PREIMAGE }),
+            'paid'
+        ],
+        [
+            'throws with the quote held by CDK',
+            failWithQuote({ state: 'Unpaid', used_by_operation: 'saga-1' }),
+            'held'
+        ],
+        [
+            'throws with the quote unpaid',
+            failWithQuote({ state: 'Unpaid' }),
+            'unpaid'
+        ]
+    ];
+    const switches: Array<[string, () => void]> = [
+        [
+            'selected but not connected',
+            () => {
+                settingsStore.lndDir = 'walletB';
+            }
+        ],
+        ['selected and the store reset', switchToWalletB]
+    ];
+
+    // Selects wallet B while the next write of a wallet A key is running
+    const switchDuringWriteOf = (awaitedKey: string) => {
+        const setItem = Storage.setItem as jest.Mock;
+        const write = setItem.getMockImplementation()!;
+        setItem.mockImplementation(async (key: string, value: any) => {
+            if (key === awaitedKey) {
+                setItem.mockImplementation(write);
+                settingsStore.lndDir = 'walletB';
+            }
+            return await write(key, value);
+        });
+    };
+
+    describe.each([
+        ['single-mint payment', false],
+        ['multi-mint part', true]
+    ])('%s', (_path, multiMint) => {
+        describe.each(switches)('with wallet B %s', (_state, switchWallet) => {
+            it.each(outcomes)(
+                'writes nothing for wallet B when the melt %s',
+                async (_outcome, finishMelt, kind) => {
+                    const paying = store.payLnInvoiceFromEcash({
+                        plan: planFor(multiMint)
+                    });
+                    await flush();
+                    expect(mockCdk.meltCalls).toEqual([QUOTE]);
+                    switchWallet();
+                    const shown = shownResult();
+                    const readBalances = jest.fn();
+                    mockCdk.onGetBalances = readBalances;
+
+                    finishMelt();
+                    const result = await paying;
+                    await flush();
+
+                    expect(writesToWalletB()).toEqual([]);
+                    expect(shownResult()).toEqual(shown);
+                    expect(readBalances).not.toHaveBeenCalled();
+                    expect(mockCdk.restoredMints).toEqual([]);
+                    // Only the caller learns the outcome
+                    expect(result?.meltResponse?.quote?.quote).toBe(
+                        kind === 'paid' ? QUOTE : undefined
+                    );
+                    if (kind === 'paid') {
+                        expect(result?.payment_preimage).toBe(PREIMAGE);
+                    }
+                    // The NWC leg reads a single-mint payment in flight here
+                    if (!multiMint) {
+                        expect(store.inFlightPayment?.bolt11).toBe(
+                            kind === 'held' ? INVOICE : undefined
+                        );
+                    }
+                    // Left for wallet A's reconcile
+                    expect(storedQuotes(MELTS_A)).toEqual([
+                        'old-A-melt',
+                        QUOTE
+                    ]);
+                    expect(mockKeychain[PAYMENTS_A]).toBeUndefined();
+                    expect((store as any).meltsInProgress.size).toBe(0);
+                    expect((store as any).paymentHashesInFlight.size).toBe(0);
+                }
+            );
+        });
+
+        it('does not melt when wallet B is selected before the melt starts', async () => {
+            mockCdk.onPrepareMelt = () => {
+                settingsStore.lndDir = 'walletB';
+            };
+
+            const result = await store.payLnInvoiceFromEcash({
+                plan: planFor(multiMint)
+            });
+
+            expect(result).toBeUndefined();
+            expect(mockCdk.meltCalls).toEqual([]);
+            expect(writesToWalletB()).toEqual([]);
+        });
+
+        it("leaves wallet A's pending melts to wallet A when wallet B is selected while the payment is stored", async () => {
+            const paying = store.payLnInvoiceFromEcash({
+                plan: planFor(multiMint)
+            });
+            await flush();
+            switchDuringWriteOf(PAYMENTS_A);
+            const readBalances = jest.fn();
+            mockCdk.onGetBalances = readBalances;
+
+            mockCdk.answerMelt!(paid);
+            await paying;
+            await flush();
+
+            expect(storedQuotes(PAYMENTS_A)).toEqual(['old-A-payment', QUOTE]);
+            expect(storedQuotes(MELTS_A)).toEqual(['old-A-melt', QUOTE]);
+            expect(writesToWalletB()).toEqual([]);
+            expect(store.paymentSuccess).toBe(false);
+            expect(readBalances).not.toHaveBeenCalled();
+            expect(mockCdk.restoredMints).toEqual([]);
+        });
+
+        it("records the payment in wallet A once it is opened again, and keeps wallet B's history", async () => {
+            const paying = store.payLnInvoiceFromEcash({
+                plan: planFor(multiMint)
+            });
+            await flush();
+            // The claim of wallet B's queued token does not wait: opening
+            // the next wallet would wait for it
+            mockCdk.answerFirstClaim = () => {};
+            switchToWalletB();
+            await store.initializeWallets();
+            expect(mockCdk.openMnemonic).toBe(SEED_B);
+
+            mockCdk.answerMelt!(paid);
+            await paying;
+            await flush();
+            const quotesInMemory = () =>
+                store.payments!.map((p) => p.meltResponse.quote!.quote);
+            // Records old-B-melt, wallet B's own payment, as in flight
+            await store.reconcilePendingMelts();
+            const historyB = ['old-B-payment', 'old-B-melt'];
+            expect(quotesInMemory()).toEqual(historyB);
+            expect(storedQuotes(PAYMENTS_B)).toEqual(historyB);
+            expect(storedQuotes(MELTS_B)).toEqual(['old-B-melt']);
+
+            mockCdk.meltQuote = { state: 'Paid', payment_preimage: PREIMAGE };
+            settingsStore.lndDir = 'walletA';
+            store.reset();
+            await store.initializeWallets();
+            await store.reconcilePendingMelts();
+
+            expect(quotesInMemory()).toContain(QUOTE);
+            expect(storedQuotes(PAYMENTS_A)).toContain(QUOTE);
+            expect(storedQuotes(MELTS_A)).toEqual([]);
+        });
+    });
+
+    it("does not write wallet A's payments for wallet B when it is selected while a part in flight is stored", async () => {
+        const paying = store.payLnInvoiceFromEcash({ plan: planFor(true) });
+        await flush();
+        switchDuringWriteOf(MELTS_A);
+
+        mockCdk.answerMelt!({ ...paid, state: 'Pending' });
+        await paying;
+
+        expect(storedQuotes(PAYMENTS_A)).toEqual(['old-A-payment', QUOTE]);
+        expect(writesToWalletB()).toEqual([]);
+    });
+
+    it.each([
+        ['paid', paid, PREIMAGE],
+        ['unpaid', { ...paid, state: 'Unpaid' }, undefined]
+    ])(
+        'does not show the result of a melt %s when wallet B is loaded while the balances sync',
+        async (_state, melted, preimage) => {
+            const paying = store.payLnInvoiceFromEcash({
+                plan: planFor(false)
+            });
+            await flush();
+            mockCdk.onGetBalances = switchToWalletB;
+
+            mockCdk.answerMelt!(melted);
+            const result = await paying;
+
+            expect(result?.payment_preimage).toBe(preimage);
+            expect(storedQuotes(MELTS_A)).toEqual(['old-A-melt']);
+            expect(store.paymentSuccess).toBe(false);
+            expect(store.paymentError).toBe(false);
+            expect(store.paymentPreimage).toBeUndefined();
+        }
+    );
 });
